@@ -1,0 +1,30 @@
+[package]
+name = "lunalockbox-smb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Direct SMB access to LunaLockbox vaults with opt-in writes"
+publish.workspace = true
+
+[[bin]]
+name = "lunalockbox-smb"
+path = "src/main.rs"
+required-features = ["cli"]
+
+[features]
+default = ["cli"]
+cli = ["dep:lunalockbox-cli", "dep:clap"]
+diagnostics = []
+
+[dependencies]
+lunalockbox.workspace = true
+lunalockbox-cli = { workspace = true, optional = true }
+clap = { workspace = true, optional = true }
+sha2.workspace = true
+smb = { package = "smb-rs", version = "0.14.0", default-features = false, features = ["sign", "encrypt"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net"] }
+url = "2.5"
+percent-encoding = "2.3"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros"] }

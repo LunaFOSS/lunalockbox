@@ -1,0 +1,43 @@
+name: Linux checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare the workspace and fixture tools
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+          sudo apt-get update
+          sudo apt-get install -y libargon2-1 libsodium23 openssl python3-venv
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --only-binary=:all: cryptography==50.0.0
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          cargo fetch --locked
+
+      - name: Vault library, local CLI and v1 compatibility
+        run: python3 -B scripts/review.py
+
+      - name: Check adapters with and without the CLI
+        env:
+          CARGO_NET_OFFLINE: "true"
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          for features in --all-features --no-default-features; do
+            cargo clippy --locked --workspace --all-targets "$features" -- -D warnings
+            cargo test --locked -p lunalockbox-smb -p lunalockbox-webdav "$features"
+          done
+          cargo doc --locked --workspace --all-features --no-deps
+          cargo build --locked -p lunalockbox-webdav
+          python3 -B crates/lunalockbox-webdav/tests/cli_https.py
+          python3 -B scripts/notices.py "$RUNNER_TEMP/third-party"

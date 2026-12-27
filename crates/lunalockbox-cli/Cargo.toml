@@ -1,0 +1,25 @@
+[package]
+name = "lunalockbox-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Local encrypted file storage with private tag search"
+publish.workspace = true
+
+[[bin]]
+name = "lunalockbox"
+path = "src/main.rs"
+doc = false
+
+[dependencies]
+lunalockbox = { workspace = true, features = ["local"] }
+clap.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs", "termios"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(not(unix))'.dependencies]
+rpassword = "7.5"

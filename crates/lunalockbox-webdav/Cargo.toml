@@ -1,0 +1,23 @@
+[package]
+name = "lunalockbox-webdav"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Standalone HTTPS WebDAV adapter for LunaLockbox"
+publish.workspace = true
+
+[[bin]]
+name = "lunalockbox-webdav"
+path = "src/main.rs"
+required-features = ["cli"]
+
+[features]
+default = ["cli"]
+cli = ["dep:lunalockbox-cli", "dep:clap"]
+
+[dependencies]
+lunalockbox.workspace = true
+lunalockbox-cli = { workspace = true, optional = true }
+clap = { workspace = true, optional = true }
+reqwest = { version = "0.12.28", default-features = false, features = ["blocking", "rustls-tls"] }
+zeroize.workspace = true
