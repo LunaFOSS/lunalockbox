@@ -84,7 +84,7 @@ class Collection(http.server.BaseHTTPRequestHandler):
         self.dispatch(True)
 
 
-def make_tls(root):
+def make_certificates(root):
     def openssl(*args):
         subprocess.run(["openssl", *args], cwd=root, check=True, stderr=subprocess.PIPE)
 
@@ -99,9 +99,6 @@ def make_tls(root):
                              "extendedKeyUsage=serverAuth\nauthorityKeyIdentifier=keyid:always\n")
     openssl("x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
             "-CAcreateserial", "-days", "1", "-extfile", "ext", "-out", "server.pem")
-    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.load_cert_chain(root / "server.pem", root / "server.key")
-    return tls
 
 
 def exercise(root, location, server, cipher):
@@ -203,7 +200,10 @@ def exercise(root, location, server, cipher):
 
 def exercise_suite(cipher):
     with workspace() as root:
-        ctx = make_tls(root)
+        make_certificates(root)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(root / "server.pem", root / "server.key")
         with http.server.HTTPServer(("127.0.0.1", 0), Collection) as server:
             server.socket = ctx.wrap_socket(server.socket, server_side=True)
             server.objects = {}

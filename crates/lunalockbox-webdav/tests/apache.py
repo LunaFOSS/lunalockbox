@@ -12,7 +12,7 @@ import threading
 import time
 
 sys.dont_write_bytecode = True
-from cli_https import BINARY, CIPHERS, command, make_tls, roundtrip, vault_prompts, workspace
+from cli_https import BINARY, CIPHERS, command, make_certificates, roundtrip, vault_prompts, workspace
 
 HOST = "127.0.0.1"
 USER = "tester"
@@ -130,7 +130,7 @@ def race(connect, workers, pool, path, old_tag):
 
 
 def qualify(root, workers):
-    make_tls(root)
+    make_certificates(root)
     with apache(root, workers) as (boxes, port, connect):
         creates = updates = 0
         count = 12
