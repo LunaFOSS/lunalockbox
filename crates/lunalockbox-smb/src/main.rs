@@ -12,7 +12,7 @@ use lunalockbox_smb::{Location, Smb};
     version,
     about,
     mut_subcommand("prune", |command| command.hide(true)),
-    after_help = "VAULT is smb://[user@]host[:port]/share/[folder/]. Use a trusted NAS requiring SMB 3 encryption.\nEnter separate vault and SMB passwords at the prompts. Pruning is local only.\nStable v1 vault format. No independent security audit. Keep backups. See SECURITY.md."
+    after_help = "VAULT is smb://[user@]host[:port]/share/[folder/]. Use a trusted NAS requiring SMB 3 encryption.\nEnter separate vault and SMB passwords at the prompts. Pruning is local only.\nNew vaults default to v2. Use create --format v1 for older clients.\nNo independent security audit. Keep backups. See SECURITY.md."
 )]
 struct Cli {
     /// Enable experimental writes on a qualified SMB share.

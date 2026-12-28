@@ -60,6 +60,17 @@ The [Rust](crates/lunalockbox/tests/vector.rs) and [CLI](tests/compatibility.py)
 tests use [independently generated v1 vaults](crates/lunalockbox/tests/fixtures/v1)
 for each cipher.
 
+**V2** adds literal [dictionary names](#dictionary-pages). New vaults
+default to v2. Explicit v1 creation remains available for older clients.
+All writes, including password changes, preserve the authenticated version.
+V1-only readers reject v2 even when every label would fit v1. There is no
+in-place upgrade. Use a separate v2 vault for imports that need these labels.
+
+The two formats use the same object layout, limits, cipher suites and key
+derivation labels, including the literal `LunaLockbox/v1/` strings below.
+The version byte in the public identity is authenticated by the wrapped key,
+head, catalog pages and file chunks. Changing that byte invalidates the vault.
+
 ## Object layout
 
 The only mutable vault object is `head.llb`. Its encrypted manifest commits
@@ -79,7 +90,7 @@ master key authenticates these bytes.
 | Offset | Bytes | Field |
 |---|---|---|
 | 0 | 6 | Magic, ASCII `LLBOX` followed by a zero byte (hex `4c4c424f5800`) |
-| 6 | 1 | Format version, `01` |
+| 6 | 1 | Format version, `01` (v1) or `02` (v2) |
 | 7 | 1 | Cipher identifier from the table below |
 | 8 | 16 | Random salt |
 
@@ -187,8 +198,13 @@ An empty slot is vacant. Retiring the last use of a name clears its slot.
 Writers may reuse a vacancy in a later commit, without renumbering other IDs.
 
 A live name is unique, referenced by at least one file and 1–256 bytes long.
-Require nonempty colon-separated parts. Reject a leading minus, Unicode
-whitespace or controls, and any of `()|<>=`.
+Reject Unicode controls (category Cc) in both versions.
+
+- **V1** requires nonempty colon-separated parts. Reject a leading minus,
+  Unicode whitespace and any of `()|<>=`.
+- **V2** permits all other characters, including leading and trailing spaces,
+  parentheses, colons and query operators. Each name is stored literally.
+  Quoting and escaping belong to the query and prompt parsers only.
 
 ### File pages
 
@@ -321,6 +337,21 @@ serializes writers. `Local::open_for_maintenance` takes an exclusive directory
 lock and locks the publication file if present. Stop all other clients and
 sync tools first. Recognized SMB mounts on Linux and Android are read-only
 and refuse maintenance.
+
+On [Android FUSE](crates/lunalockbox/src/store/local/android.rs), a missing
+`flock` operation (`ENOSYS`) permits an open file description lock on 64-bit
+targets. It covers the same directory or publication file until close.
+Contention and I/O errors never switch protocols. Exclusive directory
+maintenance still requires `flock`.
+
+If FUSE lacks no-replace rename, immutable ciphertext uses exclusive file
+creation. The writer checks the file identity and length and synchronizes
+the file and directory before publishing a reference. For the first head,
+the writer holds `.publish.lock`, checks for an absent head without following
+links, and atomically renames a fully written and synchronized temporary file.
+Every writer must honor that lock. A directory sync failure after publication
+requires reopening and inspecting the vault. Plaintext export retains its
+strict no-replace requirement.
 
 The [prune planner](crates/lunalockbox/src/vault/prune.rs) checks live pages
 and chunks against an inventory of at most 8,388,608 reserved object names.

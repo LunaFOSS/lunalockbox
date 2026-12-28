@@ -187,7 +187,7 @@ impl Pages {
         drop(seen);
 
         let mut pages = Self::default();
-        let mut dict = Dictionary::default();
+        let mut dict = Dictionary::new(keys.format);
         let mut files = Vec::new();
         let mut size = CatalogSize::default();
         // Only encrypted bytes cross worker boundaries. Decrypt and decode
@@ -423,7 +423,7 @@ mod tests {
             }
         }
 
-        let keys = Keys::create(b"test fixture", CipherId::Cascade)?;
+        let keys = Keys::create(b"test fixture", CipherId::Cascade, crate::FormatVersion::V2)?;
         let writer = Objects::default();
         let mut manifest = vec![1, 0, 0, 0, 24, 0, 0, 0];
         let mut add = |kind, data| -> Result<()> {
@@ -486,7 +486,11 @@ mod tests {
     #[test]
     fn authenticated_pages_still_require_valid_canonical_records() -> Result<()> {
         let store = Objects::default();
-        let keys = Keys::create(b"public fixture", CipherId::Aes256GcmSiv)?;
+        let keys = Keys::create(
+            b"public fixture",
+            CipherId::Aes256GcmSiv,
+            crate::FormatVersion::V1,
+        )?;
         let mut row = vec![9; 40];
         put_text(&mut row, "a/b");
         row.extend_from_slice(&2u16.to_le_bytes());

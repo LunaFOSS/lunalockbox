@@ -617,7 +617,7 @@ fn invalid_headers_and_password_lengths_do_not_start_chunk_reads() -> Result<()>
     for prefix in [
         b"LLBOY\0\x01\x01", // Wrong magic
         b"LLBOX\0\x00\x01", // Invalid version
-        b"LLBOX\0\x02\x01", // Unknown version
+        b"LLBOX\0\x03\x01", // Unknown version
         b"LLBOX\0\x01\x00", // Invalid cipher
         b"LLBOX\0\x01\x04", // Unknown cipher
     ] {
@@ -630,6 +630,30 @@ fn invalid_headers_and_password_lengths_do_not_start_chunk_reads() -> Result<()>
         ));
     }
     assert_eq!(backend.reads.get(), 8);
+    Ok(())
+}
+
+#[test]
+fn changing_a_supported_version_cannot_change_dictionary_rules() -> Result<()> {
+    use lunalockbox::FormatVersion::{V1, V2};
+    for (format, other) in [(V1, V2), (V2, V1)] {
+        let backend = Backend::default();
+        let mut vault = Vault::create_with_format(&backend, PASSWORD, CipherId::default(), format)?;
+        vault.add("file", &["initial"], 0, std::io::empty())?;
+        vault.set_tags("file", &[])?;
+        let update = vault.set_tags("file", &["blue sky"]);
+        if format == V1 {
+            assert!(matches!(update, Err(Error::InvalidInput)));
+        } else {
+            update?;
+        }
+        drop(vault);
+        backend.head.borrow_mut()[6] = other as u8;
+        assert!(matches!(
+            Vault::open(&backend, PASSWORD, None),
+            Err(Error::Authentication)
+        ));
+    }
     Ok(())
 }
 
@@ -840,7 +864,7 @@ fn check_range_reads(cipher: CipherId, id: u8, head_len: usize, overhead: usize)
     assert_eq!(head.len(), head_len + 64 + 2 * 36);
     assert_eq!(&latest.to_hex()[16..], hex::encode(Sha256::digest(&*head)));
     assert_eq!(&head[..6], b"LLBOX\0");
-    assert_eq!(&head[6..8], &[1, id]);
+    assert_eq!(&head[6..8], &[2, id]);
     drop(head);
     let reader = Vault::open(&backend, PASSWORD, Some(start))?;
     assert_eq!(reader.cipher()?, cipher);

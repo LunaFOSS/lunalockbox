@@ -3,7 +3,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::{
-    CipherId, Entry, Error, Result,
+    CipherId, Entry, Error, FormatVersion, Result,
     catalog::{self, CatalogSize, Dictionary},
     crypto::Keys,
     pages::Pages,
@@ -126,8 +126,13 @@ impl State {
         Ok(&self.files[self.position(path)?])
     }
 
-    pub(crate) fn create(store: &impl Store, password: &[u8], id: CipherId) -> Result<Self> {
-        let keys = Keys::create(password, id)?;
+    pub(crate) fn create(
+        store: &impl Store,
+        password: &[u8],
+        id: CipherId,
+        format: FormatVersion,
+    ) -> Result<Self> {
+        let keys = Keys::create(password, id, format)?;
         store.prepare_create()?;
         Self {
             keys,
@@ -136,7 +141,7 @@ impl State {
                 generation: 0,
                 digest: [0; 32],
             },
-            dict: Dictionary::default(),
+            dict: Dictionary::new(format),
             files: vec![],
             index: Index::build(&[], 0)?,
             pages: Pages::default(),

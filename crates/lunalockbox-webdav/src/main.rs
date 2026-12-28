@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
     version,
     about,
     mut_subcommand("prune", |command| command.hide(true)),
-    after_help = "VAULT is an existing HTTPS WebDAV collection. Use separate storage and vault passwords.\nStable v1 vault format. No independent security audit. Keep backups. See SECURITY.md."
+    after_help = "VAULT is an existing HTTPS WebDAV collection. Use separate storage and vault passwords.\nNew vaults default to v2. Use create --format v1 for older clients.\nNo independent security audit. Keep backups. See SECURITY.md."
 )]
 struct Cli {
     /// Trust only this CA certificate for WebDAV (PEM).

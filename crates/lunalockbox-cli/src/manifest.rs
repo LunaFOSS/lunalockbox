@@ -59,10 +59,23 @@ pub(super) fn import(
     if !unchanged(&before, &file.metadata()?) {
         return Err(Error::Unavailable);
     }
+    let format = vault.format_version()?;
     let mut number = 0;
-    let result = vault.import_tree_tagged(source, folder, rows(file, before, &mut number));
+    let mut needs_v2 = false;
+    // Inspect the borrowed row so the library still owns and wipes its contents on failure.
+    let input = rows(file, before, &mut number).inspect(|row| {
+        needs_v2 = row
+            .as_ref()
+            .is_ok_and(|(_, tags)| super::needs_v2(format, tags));
+    });
+    let result = vault.import_tree_tagged(source, folder, input);
     match result {
         Err(Error::NotFound) => eprintln!("Missing manifest entries for source files."),
+        Err(Error::InvalidInput) if needs_v2 => {
+            eprintln!(
+                "This v1 vault cannot store a tag on manifest line {number}. Use a v2 vault to keep it."
+            );
+        }
         Err(Error::InvalidInput | Error::TooLarge) if number > 0 => {
             eprintln!("Check the path, tags and limits at manifest line {number}.");
         }

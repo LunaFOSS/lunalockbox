@@ -33,7 +33,9 @@ def check_vault(root, cipher):
     before.write_bytes(checkpoint(2))
     assert CIPHERS[cipher] in invoke("verify")
     invoke("add", source, fields=[("Vault path", path), ("Tags (space", "favorite summer")])
+    assert (vault / "head.llb").read_bytes()[6] == 1
     invoke("change-password")
+    assert (vault / "head.llb").read_bytes()[6] == 1
     invoke("checkpoint", "--save", after, password=NEW_PASSWORD)
     assert after.read_bytes().strip() == checkpoint(4)
     assert CIPHERS[cipher] in invoke("verify", pin=after, password=NEW_PASSWORD)

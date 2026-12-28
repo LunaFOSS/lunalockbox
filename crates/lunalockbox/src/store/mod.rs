@@ -6,12 +6,12 @@ pub(crate) mod local;
 #[cfg(all(unix, feature = "local"))]
 pub use local::Local;
 
-/// File name used by the v1 directory layout for the mutable head.
+/// File name used by the shared directory layout for the mutable head.
 pub const HEAD: &str = "head.llb";
-/// Maximum serialized v1 head length in bytes. Enforce the smaller of this and the requested limit.
+/// Maximum serialized head length in bytes. Enforce the smaller of this and the requested limit.
 pub const HEAD_LIMIT: usize = crate::crypto::max_head_len(crate::CipherId::Cascade);
 
-/// Validate a flat v1 storage name before resolving it within a backend.
+/// Validate a flat storage name before resolving it within a backend.
 /// Immutable object creation must additionally reject [`HEAD`].
 pub fn check_name(name: &str) -> Result<()> {
     if name == HEAD

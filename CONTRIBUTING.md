@@ -50,7 +50,18 @@ in a temporary directory and compares every byte. The [CLI test](tests/compatibi
 adds a multi-chunk file, changes the password and verifies checkpoints, tags
 and extracted bytes. Investigate any mismatch against the
 [format commitment](ARCHITECTURE.md#compatibility-commitment). For subsequent
-releases, also open new vaults with the first released v1 reader.
+releases, also open new `--format v1` vaults with the first released v1
+reader and check that it refuses v2. Cover literal v2 tags in all three
+suites, including manifest import, exact queries, edits and reopen. Keep
+the validation rules for each version separate.
+
+### Android storage
+
+Linux unit tests simulate missing FUSE operations and exercise real lock
+contention. Also check the library for 64-bit and 32-bit Android targets.
+On a disposable Android shared-storage directory, test create, import,
+reopen, competing writers, interruption and verification. Check that a
+mount lacking a required lock refuses the operation safely.
 
 ### Memory checks
 

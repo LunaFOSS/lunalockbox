@@ -1,4 +1,4 @@
-//! Key lifetime and the v1 authenticated record envelope.
+//! Key lifetime and the authenticated record envelope shared by v1 and v2.
 use argon2::{Algorithm, Argon2, Block, Params, Version};
 use ctutils::CtEq;
 use hkdf::Hkdf;
@@ -7,12 +7,10 @@ use sha2::Sha256;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    CipherId, Error, Result,
+    CipherId, Error, FormatVersion, Result,
     cipher::{MAX_OVERHEAD, RecordKey},
 };
 
-/// Current LunaLockbox on-disk format version.
-pub const FORMAT_VERSION: u8 = 1;
 const MAGIC: &[u8; 6] = b"LLBOX\0";
 const IDENTITY: usize = 24;
 const KEY_LEN: usize = 32;
@@ -91,6 +89,7 @@ impl Key {
 }
 
 pub(crate) struct Keys {
+    pub(crate) format: FormatVersion,
     pub(crate) prefix: Box<[u8]>,
     pub(crate) head: RecordKey,
     pub(crate) content: RecordKey,
@@ -100,6 +99,7 @@ pub(crate) struct Keys {
 impl Keys {
     fn expand(master: &Key, id: CipherId, prefix: Box<[u8]>) -> Result<Self> {
         Ok(Self {
+            format: FormatVersion::try_from(prefix[6])?,
             prefix,
             head: RecordKey::derive(master, id, b"head")?,
             content: RecordKey::derive(master, id, b"content")?,
@@ -112,10 +112,10 @@ impl Keys {
         RecordKey::derive(&root, id, b"wrap")
     }
 
-    pub(crate) fn create(password: &[u8], id: CipherId) -> Result<Self> {
+    pub(crate) fn create(password: &[u8], id: CipherId, format: FormatVersion) -> Result<Self> {
         let mut prefix = vec![0; prefix_len(id)].into_boxed_slice();
         prefix[..6].copy_from_slice(MAGIC);
-        prefix[6] = FORMAT_VERSION;
+        prefix[6] = format as u8;
         prefix[7] = id as u8;
         prefix[8..IDENTITY].copy_from_slice(&random::<16>()?);
         let wrap = Self::wrap_key(password, id, &prefix[..IDENTITY])?;
@@ -162,9 +162,10 @@ impl Keys {
         if head.len() < 8 {
             return Err(Error::Corrupt);
         }
-        if &head[..6] != MAGIC || head[6] != FORMAT_VERSION {
+        if &head[..6] != MAGIC {
             return Err(Error::Unsupported);
         }
+        FormatVersion::try_from(head[6])?;
         let id = CipherId::try_from(head[7])?;
         if head.len() > max_head_len(id) {
             return Err(Error::TooLarge);
@@ -184,7 +185,7 @@ impl Keys {
 fn dedicated_key_pages_are_locked_and_excluded_from_core_dumps() {
     // Ask the kernel about each live mapping. Checking the process-wide total
     // alone could accidentally count another test's pages.
-    let keys = Keys::create(b"public mapping test", CipherId::Cascade).unwrap();
+    let keys = Keys::create(b"public mapping test", CipherId::Cascade, FormatVersion::V2).unwrap();
     let maps = std::fs::read_to_string("/proc/self/smaps").unwrap();
     for record in [&keys.head, &keys.content, &keys.page] {
         let RecordKey::Cascade { aes, chacha } = record else {

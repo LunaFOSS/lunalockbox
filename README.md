@@ -25,6 +25,11 @@ The local command is `./target/release/lunalockbox`. It has no networking
 dependencies. To build the optional network clients too, run
 `cargo build --locked --release -p lunalockbox-smb -p lunalockbox-webdav`.
 
+**Vault versions.** This source tree creates v2 vaults by default. Use
+`create ./demo-box --format v1` if any client still uses LunaLockbox 1.0.0.
+That release can only open v1. Run `verify` with the current client to see
+the format. Existing v1 vaults stay v1, including after a password change.
+
 ## Try a local vault
 
 In the extracted release directory, create a vault and add a copy of this
@@ -67,10 +72,18 @@ prefix blank to see all tags. Use `search` to enter a query.
 | `(project:atlas OR project:sol) -archived` | Either project, excluding archived files |
 | `ext:PDF size:>=2MiB` | PDFs of at least 2 MiB |
 | `tag:OR tag:ext:pdf` | Literal tags named `OR` and `ext:pdf` |
+| `tag="example_(series)" -tag="blue sky"` | The exact first label, excluding the second |
 
 Tags are case-sensitive. You choose the namespaces, such as `project:` or
 `animal:`. Extensions and size units ignore ASCII case. Negation binds first,
 then `AND` or a space, then `OR` or `|`. Use parentheses for grouping.
+
+V2 accepts labels of 1–256 UTF-8 bytes, including spaces and punctuation.
+Control characters are invalid. Use `tag="..."` to search for any exact
+label or to enter one label containing spaces at a tags prompt. Inside
+the quotes, use `\"` for a double quote and `\\` for a backslash. For
+example, enter `winter tag="blue sky"` to assign two tags. V1 keeps its
+[original restrictions](ARCHITECTURE.md#dictionary-pages).
 
 `tag` replaces a file’s tags. A blank answer clears them. `move` changes a
 path without uploading the file again. `remove` drops a file from the catalog.
@@ -85,7 +98,7 @@ tagger, database or script. For example, if `./photos` contains three files,
 save the following as `./tags.jsonl`.
 
 ```jsonl
-{"path":"snow.jpg","tags":["winter","landscape"]}
+{"path":"snow.jpg","tags":["winter","blue sky","example_(series)"]}
 {"path":"pets/cat.jpg","tags":["animal:cat","indoors"]}
 {"path":"notes.txt","tags":[]}
 ```
@@ -95,7 +108,9 @@ save the following as `./tags.jsonl`.
 ```
 
 Enter `collection` at the vault folder prompt to store the cat photo as
-`collection/pets/cat.jpg`. Search for `animal:cat` to find it.
+`collection/pets/cat.jpg`. Search for `animal:cat` to find it. In the JSON
+array, write each label as a regular JSON string. Only the search and prompt
+syntax uses `tag="..."`. This example requires a v2 vault.
 
 - Include each source file exactly once, including hidden files. Use `[]` for
   untagged files. Empty directories are skipped.
@@ -205,12 +220,18 @@ fn count_photos(path: &Path, password: &[u8], trusted: Checkpoint) -> Result<usi
 }
 ```
 
+`Vault::create` and `Vault::create_with_cipher` default to v2. Use
+`Vault::create_with_format` to choose a version. Pass exact strings to
+tag and import methods. For preflight checks use
+`vault.format_version()?.validate_tag(label)`. The free `validate_tag`
+function checks v2 rules. `parse_tag_list` parses interactive tag input.
+
 The caller owns the password buffer. Keep a vault open to reuse its search
-index. Each new session loads the full current catalog. The v1 format allows
+index. Each new session loads the full current catalog. Both formats allow
 up to 8,388,608 files and 400 million tag assignments. [Other limits](ARCHITECTURE.md#limits)
 and available memory can constrain a vault sooner.
 
-See [Architecture](ARCHITECTURE.md) for the v1 format, the compatibility
+See [Architecture](ARCHITECTURE.md) for both formats, the compatibility
 commitment and how to implement a storage adapter. See [Contributing](CONTRIBUTING.md)
 for development and testing.
 

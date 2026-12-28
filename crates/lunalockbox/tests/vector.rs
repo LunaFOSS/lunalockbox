@@ -3,7 +3,7 @@
 use std::{fs, path::Path};
 
 use lunalockbox::{
-    Checkpoint, CipherId, Result, Vault,
+    Checkpoint, CipherId, Error, FormatVersion, Result, Vault,
     store::{HEAD, Local},
 };
 
@@ -25,6 +25,7 @@ fn check_snapshots(cipher: CipherId, label: &str, initial: &str, successor: &str
         None,
     )?;
     assert_eq!(empty.cipher()?, cipher);
+    assert_eq!(empty.format_version()?, FormatVersion::V1);
     empty.verify()?;
     assert!(empty.files()?.is_empty());
     let first = empty.checkpoint()?;
@@ -49,6 +50,14 @@ fn check_snapshots(cipher: CipherId, label: &str, initial: &str, successor: &str
     assert_eq!(files[0].path(), path);
     assert_eq!(files[0].size(), expected.len() as u64);
     let original = ["favorite", "place:Ísland"];
+    assert_eq!(tagged.format_version()?, FormatVersion::V1);
+    let objects = fs::read_dir(copy.path())?.count();
+    assert!(matches!(
+        tagged.set_tags(path, &["provisional", "example_(series)"]),
+        Err(Error::InvalidInput)
+    ));
+    assert_eq!(fs::read_dir(copy.path())?.count(), objects);
+    assert_eq!(tagged.checkpoint()?.to_hex(), successor);
     check_file(&tagged, path, &original, expected)?;
 
     let added = "notes/new.txt";

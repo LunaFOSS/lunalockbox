@@ -1,5 +1,5 @@
 //! In-memory file rows and a stable, reusable ID for each distinct tag.
-use crate::{Error, Result, validate_tag};
+use crate::{Error, FormatVersion, Result};
 use std::{
     borrow::Borrow,
     collections::{HashMap, HashSet},
@@ -85,8 +85,8 @@ impl Borrow<str> for NameKey {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct Dictionary {
+    format: FormatVersion,
     names: HashMap<NameKey, u32>,
     slots: Vec<Option<Arc<Name>>>,
     free: Vec<u32>,
@@ -95,6 +95,16 @@ pub(crate) struct Dictionary {
 }
 
 impl Dictionary {
+    pub(crate) fn new(format: FormatVersion) -> Self {
+        Self {
+            format,
+            names: HashMap::new(),
+            slots: Vec::new(),
+            free: Vec::new(),
+            added: Vec::new(),
+        }
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.slots.len()
     }
@@ -125,7 +135,7 @@ impl Dictionary {
             if self.resolve(name).is_some() {
                 return Err(Error::Corrupt);
             }
-            validate_tag(name).map_err(|_| Error::Corrupt)?;
+            self.format.validate_tag(name).map_err(|_| Error::Corrupt)?;
             self.insert(id, name);
         }
         Ok(())
@@ -154,7 +164,7 @@ impl Dictionary {
                 ids.push(id);
                 continue;
             }
-            validate_tag(name)?;
+            self.format.validate_tag(name)?;
             if !create {
                 continue;
             }
@@ -234,7 +244,7 @@ impl Dictionary {
             }
         }
         if self.names.is_empty() {
-            *self = Self::default();
+            *self = Self::new(self.format);
         }
         dirty
     }
@@ -358,7 +368,7 @@ mod tests {
 
     #[test]
     fn rollback_restores_recycled_and_new_slots_and_limits_spare_capacity() -> Result<()> {
-        let mut dict = Dictionary::default();
+        let mut dict = Dictionary::new(FormatVersion::V1);
         dict.replace(&["a", "b", "c"])?;
         assert_eq!(dict.finish(|id| id != 2), HashSet::from([0]));
         assert!(

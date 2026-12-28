@@ -1,4 +1,4 @@
-//! Synchronous SMB storage for LunaLockbox v1. Read-only by default.
+//! Synchronous SMB storage for LunaLockbox v1 and v2. Read-only by default.
 //!
 //! Use a trusted NAS configured to require SMB 3 encryption. The client
 //! requires signing and denies guest sessions. Use a dedicated OS thread
@@ -37,7 +37,7 @@ use smb::{
 };
 use tokio::runtime::{Builder, Handle, Runtime};
 
-const _: () = assert!(lunalockbox::FORMAT_VERSION == 1);
+const _: () = assert!(lunalockbox::FORMAT_VERSION == 2);
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 fn smb_error(operation: &'static str) -> impl FnOnce(smb::Error) -> Error {
@@ -252,7 +252,7 @@ fn confirmed(closed: smb::Result<smb::CloseOutcome>) -> Result<()> {
 }
 
 fn bounded_len(len: u64, limit: usize) -> Result<u32> {
-    // The head is the largest possible v1 record. Even a caller passing
+    // The head is the largest possible record in either format. Even a caller passing
     // usize::MAX cannot let the server choose an unbounded allocation.
     if len > limit.min(HEAD_LIMIT) as u64 {
         return Err(Error::TooLarge);

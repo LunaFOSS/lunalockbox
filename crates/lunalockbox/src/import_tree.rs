@@ -156,7 +156,9 @@ impl<S: Store> Vault<S> {
 
     /// Like [Self::import_tree], with one (source-relative path, tags) row per
     /// file, in any order. All rows must match exactly before any file is read.
-    /// Use an empty tag list for an untagged file. Missing rows return
+    /// Pass exact tag strings, without query quoting. The vault's format
+    /// determines which labels are valid. Use an empty tag list for an
+    /// untagged file. Missing rows return
     /// [Error::NotFound]. Unknown and duplicate paths return [Error::InvalidInput].
     pub fn import_tree_tagged(
         &mut self,

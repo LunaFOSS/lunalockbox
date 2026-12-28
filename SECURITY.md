@@ -6,7 +6,7 @@ chunk before returning its contents. Run `verify` to check every current file.
 
 **LunaLockbox has had no independent security audit.** Keep
 [independent backups](README.md#backup-and-recovery) and test recovery.
-See the [v1 format commitment](ARCHITECTURE.md#compatibility-commitment)
+See the [format commitment](ARCHITECTURE.md#compatibility-commitment)
 for compatibility guarantees.
 
 ## Limits
@@ -105,6 +105,14 @@ still matches. Independent sync folders and different write protocols cannot
 coordinate this check. Local writes require coherent locks, exclusive creation,
 atomic rename and durable synchronization. Protect the parent directory and
 lock files against replacement.
+
+On Android, use a dedicated folder and keep other apps and sync services
+from writing to it. The [shared storage fallback](ARCHITECTURE.md#local-cleanup)
+relies on all writers using the same publication lock. On FUSE mounts without
+`flock`, ordinary access requires a 64-bit build with open file description
+locks. Exclusive cleanup is unavailable there. A failed upload can leave a
+partial, unreferenced ciphertext object. If publication is uncertain, reopen
+with a trusted checkpoint and inspect the current vault before retrying.
 
 Both network clients default to read-only. Before enabling `--allow-writes`,
 test competing writers, interruptions and recovery on the exact deployment

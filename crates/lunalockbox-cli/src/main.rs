@@ -11,7 +11,7 @@ use lunalockbox_cli::{Options, finish, parse_cli};
     name = "lunalockbox",
     version,
     about,
-    after_help = "VAULT is a filesystem directory. Sensitive fields are prompted privately.\nStable v1 vault format. No independent security audit. Keep backups. See SECURITY.md."
+    after_help = "VAULT is a filesystem directory. Sensitive fields are prompted privately.\nNew vaults default to v2. Use create --format v1 for older clients.\nNo independent security audit. Keep backups. See SECURITY.md."
 )]
 struct Cli {
     #[command(flatten)]

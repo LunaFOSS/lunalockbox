@@ -1,4 +1,4 @@
-//! Measure v1 metadata operations without payload I/O. Run with cargo bench --bench catalog.
+//! Measure metadata operations without payload I/O. Run with cargo bench --bench catalog.
 #![forbid(unsafe_code)]
 
 #[cfg(not(unix))]

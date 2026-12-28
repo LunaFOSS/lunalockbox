@@ -10,8 +10,8 @@ use std::{
 
 use clap::{Args, Subcommand, ValueEnum};
 use lunalockbox::{
-    Checkpoint, CipherId, Edit, Entry, Error, MAX_PATH_BYTES, Query, Result, Vault, store::Store,
-    validate_path,
+    Checkpoint, CipherId, Edit, Entry, Error, FormatVersion, MAX_PATH_BYTES, Query, Result, Vault,
+    parse_tag_list, store::Store, validate_path, validate_tag,
 };
 use zeroize::Zeroizing;
 
@@ -86,6 +86,14 @@ enum Cipher {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+enum Format {
+    /// For older clients. Tags must follow the original restricted grammar.
+    V1,
+    /// Supports literal tags, including spaces and parentheses.
+    V2,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 enum TagMode {
     Add,
     Remove,
@@ -100,6 +108,9 @@ enum Command {
         /// Select the cipher suite for this vault. Later commands detect it automatically.
         #[arg(long, value_enum, default_value_t = Cipher::Chacha)]
         cipher: Cipher,
+        /// Select the vault format. Later commands preserve the existing format.
+        #[arg(long, value_enum, default_value_t = Format::V2)]
+        format: Format,
     },
     /// Copy one local source file into the vault, prompting for its path and tags.
     Add { vault: String, source: PathBuf },
@@ -215,13 +226,29 @@ fn report_commit(out: &mut impl Write, message: impl std::fmt::Display) {
     let _ = writeln!(out, "{message}").and_then(|()| out.flush());
 }
 
-const TAGS: &str = "Tags (space-separated, blank for none): ";
-const REPLACEMENT: &str = "Replacement tags (space-separated, blank to clear): ";
+const TAGS: &str = "Tags (space-separated, tag=\"two words\", blank for none): ";
+const REPLACEMENT: &str = "Replacement tags (space-separated, tag=\"two words\", blank to clear): ";
 #[cfg(unix)]
 const FOLDER: &str = "Vault folder (blank for root): ";
 
-fn split_tags(input: &str) -> Vec<&str> {
-    input.split_whitespace().collect()
+fn needs_v2(format: FormatVersion, tags: &[String]) -> bool {
+    format == FormatVersion::V1
+        && tags
+            .iter()
+            .any(|tag| format.validate_tag(tag).is_err() && validate_tag(tag).is_ok())
+}
+
+fn read_tags(vault: &Vault<impl Store>, label: &str) -> Result<Zeroizing<Vec<String>>> {
+    let tags = parse_tag_list(&prompt(label)?)?;
+    if needs_v2(vault.format_version()?, &tags) {
+        eprintln!("This v1 vault cannot store one or more tags. Use a v2 vault to keep them.");
+        return Err(Error::InvalidInput);
+    }
+    Ok(tags)
+}
+
+fn tag_refs(tags: &[String]) -> Vec<&str> {
+    tags.iter().map(String::as_str).collect()
 }
 
 fn add_file(vault: &mut Vault<impl Store>, source: &Path) -> Result<()> {
@@ -235,8 +262,8 @@ fn add_file(vault: &mut Vault<impl Store>, source: &Path) -> Result<()> {
     } else {
         &path
     };
-    let tags = prompt(TAGS)?;
-    vault.add(name, &split_tags(&tags), size, file)
+    let tags = read_tags(vault, TAGS)?;
+    vault.add(name, &tag_refs(&tags), size, file)
 }
 
 fn select_paths(vault: &Vault<impl Store>, out: &mut impl Write) -> Result<Zeroizing<Vec<String>>> {
@@ -271,12 +298,15 @@ fn confirm(action: &str, count: usize) -> Result<()> {
 }
 
 fn tag_many(vault: &mut Vault<impl Store>, paths: &[String], mode: TagMode) -> Result<()> {
-    let input = prompt(match mode {
-        TagMode::Add => "Tags to add (space-separated): ",
-        TagMode::Remove => "Tags to remove (space-separated): ",
-        TagMode::Replace => REPLACEMENT,
-    })?;
-    let tags = split_tags(&input);
+    let input = read_tags(
+        vault,
+        match mode {
+            TagMode::Add => "Tags to add (space-separated, tag=\"two words\"): ",
+            TagMode::Remove => "Tags to remove (space-separated, tag=\"two words\"): ",
+            TagMode::Replace => REPLACEMENT,
+        },
+    )?;
+    let tags = tag_refs(&input);
     let action = match mode {
         TagMode::Replace if tags.is_empty() => "clear",
         TagMode::Replace => "replace",
@@ -488,13 +518,17 @@ impl Prepared {
 
     /// Run the selected operation, dropping passwords after unlock or password change.
     pub fn execute(self, store: impl Store) -> Result<()> {
-        let mut vault = if let Command::Create { cipher, .. } = &self.command {
+        let mut vault = if let Command::Create { cipher, format, .. } = &self.command {
             let id = match cipher {
                 Cipher::Chacha => CipherId::XChaCha20Poly1305,
                 Cipher::Aes => CipherId::Aes256GcmSiv,
                 Cipher::Cascade => CipherId::Cascade,
             };
-            let created = Vault::create_with_cipher(store, self.password.as_bytes(), id)?;
+            let version = match format {
+                Format::V1 => FormatVersion::V1,
+                Format::V2 => FormatVersion::V2,
+            };
+            let created = Vault::create_with_format(store, self.password.as_bytes(), id, version)?;
             drop(self.password);
             created
         } else if let Some(new) = self.replacement {
@@ -516,7 +550,10 @@ impl Prepared {
                 let folder = prompt(FOLDER)?;
                 let n = match manifest {
                     Some(path) => manifest::import(&mut vault, source, &folder, path)?,
-                    None => vault.import_tree(source, &folder, &split_tags(&prompt(TAGS)?))?,
+                    None => {
+                        let tags = read_tags(&vault, TAGS)?;
+                        vault.import_tree(source, &folder, &tag_refs(&tags))?
+                    }
                 };
                 report_commit(&mut out, format_args!("Imported {n} file(s)."));
                 return Ok(());
@@ -533,8 +570,8 @@ impl Prepared {
             }
             Command::Tag { .. } => {
                 let path = prompt("Vault path: ")?;
-                let tags = prompt(REPLACEMENT)?;
-                vault.set_tags(&path, &split_tags(&tags))?;
+                let tags = read_tags(&vault, REPLACEMENT)?;
+                vault.set_tags(&path, &tag_refs(&tags))?;
             }
             Command::TagMany { mode, .. } => {
                 let paths = select_paths(&vault, &mut out)?;
@@ -584,9 +621,13 @@ impl Prepared {
                 vault.verify()?;
                 writeln!(
                     out,
-                    "Verified {} file(s) using {}.",
+                    "Verified {} file(s) using {} (format {}).",
                     vault.files()?.len(),
-                    vault.cipher()?
+                    vault.cipher()?,
+                    match vault.format_version()? {
+                        FormatVersion::V1 => "v1",
+                        FormatVersion::V2 => "v2",
+                    }
                 )?;
             }
             Command::ChangePassword { .. } => {

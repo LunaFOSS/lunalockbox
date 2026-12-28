@@ -1,4 +1,4 @@
-//! The v1 record layout is sealed bytes (including tags) followed by a
+//! The shared record layout is sealed bytes (including tags) followed by a
 //! 24-byte nonce field. The caller supplies storage for the whole record.
 use aes_gcm_siv::{
     Aes256GcmSiv,
@@ -227,7 +227,7 @@ mod tests {
             CipherId::Aes256GcmSiv,
             CipherId::Cascade,
         ] {
-            let keys = Keys::create(b"disposable record test", id)?;
+            let keys = Keys::create(b"disposable record test", id, crate::FormatVersion::V2)?;
             let key = &keys.content;
             let aad = b"record context";
             for msg in [&b""[..], b"public example"] {
@@ -260,7 +260,11 @@ mod tests {
 
     #[test]
     fn cascade_requires_the_correct_inner_key_even_with_the_correct_outer_key() -> Result<()> {
-        let keys = Keys::create(b"public layer test", CipherId::Cascade)?;
+        let keys = Keys::create(
+            b"public layer test",
+            CipherId::Cascade,
+            crate::FormatVersion::V2,
+        )?;
         let data = keys.head.encrypt(b"context", Zeroizing::new(vec![7; 40]))?;
         let RecordKey::Cascade { chacha, .. } = keys.head else {
             unreachable!()

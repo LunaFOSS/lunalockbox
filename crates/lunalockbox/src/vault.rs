@@ -4,7 +4,7 @@ use std::ops::Range;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    Checkpoint, CipherId, Entry, Error, Query, Result,
+    Checkpoint, CipherId, Entry, Error, FormatVersion, Query, Result,
     catalog::{MAX_ENTRIES, validate_namespace, validate_path},
     crypto::random,
     parallel,
@@ -77,14 +77,24 @@ pub struct Vault<S> {
 }
 
 impl<S: Store> Vault<S> {
-    /// Publish the initial, empty vault.
+    /// Publish an empty v2 vault with the default cipher.
     pub fn create(store: S, password: &[u8]) -> Result<Self> {
         Self::create_with_cipher(store, password, CipherId::default())
     }
 
-    /// Create a vault with a fixed cipher for all keys, metadata and file chunks.
+    /// Create a v2 vault with a fixed cipher for all keys, metadata and file chunks.
     pub fn create_with_cipher(store: S, password: &[u8], cipher: CipherId) -> Result<Self> {
-        let state = State::create(&store, password, cipher)?;
+        Self::create_with_format(store, password, cipher, FormatVersion::default())
+    }
+
+    /// Choose the format at creation. Use [FormatVersion::V1] for v1-only clients.
+    pub fn create_with_format(
+        store: S,
+        password: &[u8],
+        cipher: CipherId,
+        format: FormatVersion,
+    ) -> Result<Self> {
+        let state = State::create(&store, password, cipher, format)?;
         Ok(Self {
             store,
             state: Some(state),
@@ -105,6 +115,11 @@ impl<S: Store> Vault<S> {
 
     fn state(&self) -> Result<&State> {
         self.state.as_ref().ok_or(Error::Closed)
+    }
+
+    /// The authenticated format governing this vault's tag dictionary.
+    pub fn format_version(&self) -> Result<FormatVersion> {
+        Ok(self.state()?.keys.format)
     }
 
     /// The vault's authenticated cipher choice.

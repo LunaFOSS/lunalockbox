@@ -102,11 +102,15 @@ def vault_prompts(cmd, password=PASSWORD):
 def check_cipher_options(binary, location):
     usage = command(binary, ["create", "--help"], [])
     assert b"--cipher" in usage and all(name.encode() in usage for name in CIPHERS)
+    assert b"--format" in usage and b"v1" in usage and b"v2" in usage
     for args in [
         ["create", location, "--cipher", TAG],
         ["create", location, "--cipher"],
         ["create", location, "--cipher", "chacha", "--cipher", "aes"],
         ["verify", location, "--cipher", "aes"],
+        ["create", location, "--format", TAG],
+        ["create", location, "--format", "v1", "--format", "v2"],
+        ["verify", location, "--format", "v2"],
     ]:
         error = command(binary, args, [], expect_success=False)
         assert b"--help" in error and TAG.encode() not in error
@@ -116,26 +120,31 @@ def roundtrip(root, cli, cipher, *, local=None):
     cli("create", "--cipher", cipher)
     source = root / "input"
     source.write_bytes(CONTENT)
+    literal = 'tag="character:Renée_(夏) | OR"'
     added = cli("add", source, fields=[
-        ("Vault path (blank", FILE), ("Tags (space", TAG + " draft display:\u202e")])
-    assert FILE.encode() not in added and TAG.encode() not in added
+        ("Vault path (blank", FILE), ("Tags (space", f"{TAG} draft display:\u202e {literal}")])
+    assert FILE.encode() not in added and TAG.encode() not in added and b"Ren" not in added
     pin = root / "checkpoint"
     token = cli("checkpoint").splitlines()[-1]
     assert len(token) == 80
     saved = cli("checkpoint", "--save", pin)
     assert token not in saved and pin.read_bytes().strip() == token
     assert pin.stat().st_mode & 0o777 == 0o600
-    matches = cli("search", fields=[("Search: ", f"({TAG} OR missing) -reviewed ext:txt")])
+    matches = cli("search", fields=[("Search: ", f"({TAG} OR missing) -reviewed ext:txt {literal}")])
     assert FILE.encode() in matches and TAG.encode() in matches
+    assert '"character:Renée_(夏) | OR"'.encode() in matches
     assert b"missing" not in matches
     assert b"display:\\u{202e}" in matches and "\u202e".encode() not in matches
     assert TAG.encode() in cli("tags", fields=[("Tag prefix", "subject:")])
-    cli("tag", fields=[("Vault path: ", FILE), ("Replacement tags", "reviewed")])
-    assert b"reviewed" in cli("list", flags=["--expect", pin])
+    edited = cli("tag", fields=[("Vault path: ", FILE),
+                                ("Replacement tags", r'reviewed tag="A \"quote\" \\ path"')])
+    assert b"quote" not in edited
+    listing = cli("list", flags=["--expect", pin])
+    assert b"reviewed" in listing and rb'"A \"quote\" \\ path"' in listing and TAG.encode() not in listing
     new = "moved.txt"
     cli("move", fields=[("Vault path: ", FILE), ("New vault path: ", new)])
     verified = cli("verify")
-    assert b"Verified 1 file" in verified and CIPHERS[cipher] in verified
+    assert b"Verified 1 file" in verified and CIPHERS[cipher] in verified and b"format v2" in verified
     out = root / "output.txt"
     cli("extract", out, fields=[("Vault path: ", new)])
     assert out.read_bytes() == CONTENT
@@ -158,16 +167,17 @@ def check_manifest(root, cli, local):
     manifest = root / "private-tags.jsonl"
     prefix = "collection"
     # Paths are relative to the source, independent of the vault prefix and row order.
-    files = {"été.jpg": ["artist:Renée", "favorite"], FILE: [TAG], ".notes": []}
+    files = {"été.jpg": ["artist:Renée", "character:空_(series)", "favorite", "private label"],
+             FILE: [TAG], ".notes": []}
     for name in files:
         (source / name).write_bytes(name.encode())
-    rows = [json.dumps({"path": name, "tags": tags}) for name, tags in files.items()]
+    rows = [json.dumps({"path": name, "tags": tags}, ensure_ascii=False) for name, tags in files.items()]
 
     def load(path, lines, ok):
         path.write_text("\r\n".join(lines), encoding="utf-8")
         reply = cli("import-tree", source, "--manifest", path,
                     fields=[("Vault folder", prefix)], ok=ok)
-        for secret in (*files, TAG, prefix, path.name, "artist:Ren", "private label"):
+        for secret in (*files, TAG, prefix, path.name, "artist:Ren", "private label", "空"):
             assert secret.encode() not in reply
         return reply
 
@@ -175,7 +185,7 @@ def check_manifest(root, cli, local):
         # Even a final invalid row must fail before staging any encrypted objects.
         before = {p: p.read_bytes() for p in local.iterdir()}
         for bad in (rows[:-1], rows + [rows[0]], rows + ['{"path":"extra","tags":[]}'],
-                    rows[:-1] + ['{"path":".notes","tags":["private label"]}']):
+                    rows[:-1] + [r'{"path":".notes","tags":["private label\n"]}']):
             load(manifest, bad, False)
         malformed = rows + ['{"private label":']
         assert b"manifest line 4" in load(manifest, malformed, False)
@@ -203,6 +213,9 @@ def check_manifest(root, cli, local):
     for name, tags in files.items():
         expected = [f'"{prefix}/{name}"', str(len(name.encode())), *(f'"{tag}"' for tag in tags)]
         assert "\t".join(expected).encode() in listing
+    matching = cli("search", fields=[("Search: ", 'tag="character:空_(series)" tag="private label"')])
+    assert "été.jpg".encode() in matching and FILE.encode() not in matching
+    assert b'"private label"\t1' in cli("tags", fields=[("Tag prefix", "private l")])
     cli("remove-many", fields=[("Search: ", "size:>=0"), ("Type 'remove 3'", "remove 3")])
 
 
@@ -212,17 +225,19 @@ def check_bulk(root, cli):
     (source / FILE).write_bytes(CONTENT)
     (source / "second.txt").write_bytes(b"second")
     (source / "other.json").write_bytes(b"{}")
-    prefix, folder, tag = "inbox", "archive/old", "status:done"
+    prefix, folder, tag = "inbox", "archive/old", "status:ready (final)"
+    query = f'tag="{tag}"'
 
     def run(cmd, *args, fields, ok=True):
         reply = cli(cmd, *args, fields=fields, ok=ok)
-        for secret in (FILE, "second.txt", "other.json", TAG, prefix, folder, tag, "ext:txt"):
+        for secret in (FILE, "second.txt", "other.json", TAG, prefix, folder, tag, "ext:txt", "for review"):
             assert secret.encode() not in reply
         return reply
 
-    imported = run("import-tree", source, fields=[("Vault folder", prefix), ("Tags (space", TAG)])
+    imported = run("import-tree", source, fields=[
+        ("Vault folder", prefix), ("Tags (space", f'{TAG} tag="for review"')])
     assert b"Imported 3 file" in imported
-    selected = [("Search: ", f"{TAG} ext:txt")]
+    selected = [("Search: ", f'{TAG} tag="for review" ext:txt')]
     previous = cli("checkpoint").splitlines()[-1]
     run("remove-many", fields=[("Search: ", "")], ok=False)
     assert b"Matched 0 file" in run("tag-many", fields=[("Search: ", "unassigned")])
@@ -231,13 +246,14 @@ def check_bulk(root, cli):
         run("move-many", fields=selected + [("New vault folder", invalid)], ok=False)
     assert cli("checkpoint").splitlines()[-1] == previous
 
-    tagged = run("tag-many", fields=selected + [("Tags to add", tag), ("Type 'tag 2'", "tag 2")])
+    tagged = run("tag-many", fields=selected + [("Tags to add", query), ("Type 'tag 2'", "tag 2")])
     assert b"Matched 2 file" in tagged
     assert cli("list").count(TAG.encode()) == 3
     run("tag-many", "--mode", "remove", fields=selected + [
-        ("Tags to remove", TAG), ("Type 'untag 2'", "untag 2")])
-    assert cli("list").count(TAG.encode()) == 1
-    run("move-many", fields=[("Search: ", tag), ("New vault folder", folder),
+        ("Tags to remove", f'{TAG} tag="for review"'), ("Type 'untag 2'", "untag 2")])
+    listing = cli("list")
+    assert listing.count(TAG.encode()) == 1 and listing.count(b'"for review"') == 1
+    run("move-many", fields=[("Search: ", query), ("New vault folder", folder),
                              ("Type 'move 2'", "move 2")])
     out = root / "tree"
     extracted = run("extract-tree", out, fields=[("Vault folder", "")])
@@ -246,11 +262,39 @@ def check_bulk(root, cli):
     assert (out / folder / prefix / "second.txt").read_bytes() == b"second"
     assert (out / prefix / "other.json").read_bytes() == b"{}"
     run("tag-many", "--mode", "replace", fields=[
-        ("Search: ", tag), ("Replacement tags", ""), ("Type 'clear 2'", "clear 2")])
+        ("Search: ", query), ("Replacement tags", ""), ("Type 'clear 2'", "clear 2")])
     listing = cli("list")
     assert tag.encode() not in listing and listing.count(TAG.encode()) == 1
     run("remove-many", fields=[("Search: ", "size:>=0"), ("Type 'remove 3'", "remove 3")])
     assert b"Verified 0 file" in cli("verify")
+
+
+def check_v1(root):
+    vault = root / "legacy"
+    source = root / "legacy-source"
+    source.mkdir()
+    photo = source / "private-photo.jpg"
+    photo.write_bytes(CONTENT)
+    label = "character:example_(series)"
+    manifest = root / "legacy-tags.jsonl"
+    manifest.write_text(json.dumps({"path": photo.name, "tags": [label]}), encoding="utf-8")
+
+    def run(cmd, *args, fields=(), ok=True):
+        return command(BINARY, [cmd, vault, *args], vault_prompts(cmd) + list(fields), ok)
+
+    run("create", "--format", "v1")
+    before = {p: p.read_bytes() for p in vault.iterdir()}
+    added = run("add", photo, fields=[("Vault path", ""), ("Tags (space", label)], ok=False)
+    imported = run("import-tree", source, "--manifest", manifest,
+                   fields=[("Vault folder", "")], ok=False)
+    for error in (added, imported):
+        assert b"v1" in error and b"v2" in error
+        assert label.encode() not in error and photo.name.encode() not in error
+    assert b"manifest line 1" in imported
+    assert before == {p: p.read_bytes() for p in vault.iterdir()}
+    run("add", photo, fields=[("Vault path", ""), ("Tags (space", TAG)])
+    verified = run("verify")
+    assert b"Verified 1 file" in verified and b"format v1" in verified
 
 
 def exercise(root, cipher):
@@ -281,7 +325,9 @@ def exercise(root, cipher):
 
     default = root / "default"
     command(BINARY, ["create", default], vault_prompts("create"))
-    assert CIPHERS["chacha"] in command(BINARY, ["verify", default], vault_prompts("verify"))
+    verified = command(BINARY, ["verify", default], vault_prompts("verify"))
+    assert CIPHERS["chacha"] in verified and b"format v2" in verified
+    check_v1(root)
     roundtrip(root, cli, cipher, local=location)
     pin = root / "checkpoint"
     duplicate = command(BINARY, ["--expect", pin, "list", location, f"--expect={pin}"], [], False)
@@ -296,6 +342,9 @@ def exercise(root, cipher):
     command(BINARY, ["add", location, root], vault_prompts("add"), False)
     cli("add", root / "input", fields=[("Vault path (blank", ""), ("Tags (space", "")])
     assert b'"input"' in cli("list")
+    reply = cli("tag", fields=[("Vault path: ", "input"),
+                                ("Replacement tags", 'tag="private unfinished')], ok=False)
+    assert b"invalid input" in reply and b"private unfinished" not in reply
     # The invalid trailing operator must survive the terminal's canonical line limit.
     invalid = "hidden-query" + " " * 4096 + "OR"
     reply = command(BINARY, ["search", location],

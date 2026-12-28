@@ -17,6 +17,8 @@ use sha2::{Digest, Sha256};
 use super::{HEAD, HEAD_LIMIT, Revision, Store, check_name};
 use crate::{Error, Result};
 
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod android;
 mod maintenance;
 pub(crate) use maintenance::Candidate;
 
@@ -43,6 +45,8 @@ fn is_smb(_dir: &Dir) -> Result<bool> {
 pub struct Local {
     dir: Dir,
     smb: bool,
+    #[cfg(target_os = "android")]
+    direct_objects: std::sync::atomic::AtomicBool,
     // Only an exclusive session may hold the publication lock persistently.
     maintenance: Option<Mutex<Option<File>>>,
     // Release this independent directory lock last, after the publication lock.
@@ -54,6 +58,18 @@ fn lock_error(error: TryLockError) -> Error {
         TryLockError::WouldBlock => Error::Conflict,
         TryLockError::Error(_) => Error::Unavailable,
     }
+}
+
+fn lock(file: &File, shared: bool) -> Result<()> {
+    let result = if shared {
+        file.try_lock_shared()
+    } else {
+        file.try_lock()
+    };
+    #[cfg(target_os = "android")]
+    return android::after_lock(file, shared, result, || android::is_fuse(file));
+    #[cfg(not(target_os = "android"))]
+    result.map_err(lock_error)
 }
 
 impl Local {
@@ -107,14 +123,16 @@ impl Local {
         let fd = fs::openat(&dir, ".", flags, Mode::empty()).map_err(|_| Error::Unavailable)?;
         let session_lock = File::from(fd);
         if exclusive {
-            session_lock.try_lock()
+            // An exclusive OFD lock requires write access, impossible on directories.
+            session_lock.try_lock().map_err(lock_error)?;
         } else {
-            session_lock.try_lock_shared()
+            lock(&session_lock, true)?;
         }
-        .map_err(lock_error)?;
         Ok(Self {
             dir,
             smb,
+            #[cfg(target_os = "android")]
+            direct_objects: std::sync::atomic::AtomicBool::new(false),
             session_lock,
             maintenance: exclusive.then(|| Mutex::new(None)),
         })
@@ -128,9 +146,9 @@ impl Local {
     }
 
     fn publication_lock(&self, flags: OFlags) -> Result<File> {
-        let (lock, _) = self.regular(LOCK, flags)?;
-        lock.try_lock().map_err(lock_error)?;
-        Ok(lock)
+        let (file, _) = self.regular(LOCK, flags)?;
+        lock(&file, false)?;
+        Ok(file)
     }
 
     pub(crate) fn check_revision(&self, expected: &Revision) -> Result<()> {
@@ -144,8 +162,11 @@ impl Local {
     fn regular(&self, name: &str, flags: OFlags) -> Result<(File, u64)> {
         // A FIFO can otherwise block before we get to check the opened handle.
         let flags = flags | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY;
-        let fd = fs::openat(&self.dir, name, flags, Mode::RUSR | Mode::WUSR)
-            .map_err(|_| Error::Unavailable)?;
+        let fd =
+            fs::openat(&self.dir, name, flags, Mode::RUSR | Mode::WUSR).map_err(|e| match e {
+                rustix::io::Errno::EXIST if flags.contains(OFlags::EXCL) => Error::Conflict,
+                _ => Error::Unavailable,
+            })?;
         let file = File::from(fd);
         let metadata = file.metadata()?;
         if !metadata.is_file() {
@@ -155,6 +176,14 @@ impl Local {
     }
 
     fn install(&self, name: &str, bytes: &[u8], replace: bool) -> Result<()> {
+        #[cfg(target_os = "android")]
+        if name != HEAD
+            && self
+                .direct_objects
+                .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return self.create_object(name, bytes);
+        }
         let nonce = crate::crypto::random::<16>()?;
         let temp = format!(".tmp-{}", hex::encode(nonce));
         let (mut file, _) = self.regular(&temp, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL)?;
@@ -163,12 +192,21 @@ impl Local {
         drop(file);
         written?;
 
-        // Only a matching, locked head may use a replacing rename.
-        pending.finish(if replace {
-            self.dir.rename(&temp, &self.dir, name)
-        } else {
-            install_new(&self.dir, &temp, Path::new(name))
-        })
+        if replace {
+            return pending.finish(self.dir.rename(&temp, &self.dir, name));
+        }
+        #[cfg(target_os = "android")]
+        if android::is_fuse(&self.session_lock)? {
+            let result = fs::renameat_with(
+                &self.dir,
+                &temp,
+                &self.dir,
+                name,
+                fs::RenameFlags::NOREPLACE,
+            );
+            return self.finish_shared_create(pending, name, bytes, result);
+        }
+        pending.finish(install_new(&self.dir, &temp, Path::new(name)))
     }
 }
 
