@@ -10,7 +10,9 @@ use reqwest::header::{
     ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_RANGE, CONTENT_TYPE, ETAG, HeaderMap,
     HeaderValue, IF_MATCH, IF_NONE_MATCH,
 };
-use reqwest::{Certificate, Method, StatusCode, Url};
+use reqwest::{Method, StatusCode, Url};
+use rustls::pki_types::{CertificateDer, pem::PemObject};
+use rustls::{ClientConfig, RootCertStore};
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -49,9 +51,25 @@ pub struct WebDav {
     delete_verified: AtomicBool,
 }
 
-fn client_builder() -> ClientBuilder {
-    Client::builder()
-        .use_rustls_tls()
+fn client_builder(ca: Option<CertificateDer<'_>>) -> Result<ClientBuilder> {
+    // Keep trust and the crypto provider local to this client. A supplied CA
+    // replaces the public roots, even when the host has its own TLS defaults.
+    let roots = if let Some(ca) = ca {
+        let mut roots = RootCertStore::empty();
+        roots.add(ca).map_err(|_| Error::InvalidInput)?;
+        roots
+    } else {
+        webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect()
+    };
+    let mut tls =
+        ClientConfig::builder_with_provider(rustls::crypto::aws_lc_rs::default_provider().into())
+            .with_safe_default_protocol_versions()
+            .map_err(|_| Error::Unsupported)?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(Client::builder()
+        .tls_backend_preconfigured(tls)
         .no_gzip()
         .no_brotli()
         .no_deflate()
@@ -61,7 +79,7 @@ fn client_builder() -> ClientBuilder {
         .no_proxy()
         .referer(false)
         .connect_timeout(Duration::from_secs(10))
-        .timeout(TIMEOUT)
+        .timeout(TIMEOUT))
 }
 
 impl WebDav {
@@ -87,10 +105,7 @@ impl WebDav {
         if payload.contains(&b'-') {
             return Err(Error::InvalidInput);
         }
-        let [ca]: [Certificate; 1] = Certificate::from_pem_bundle(pem)
-            .map_err(|_| Error::InvalidInput)?
-            .try_into()
-            .map_err(|_| Error::InvalidInput)?;
+        let ca = CertificateDer::from_pem_slice(pem).map_err(|_| Error::InvalidInput)?;
         Self::build(url, username, password, Some(ca))
     }
 
@@ -130,7 +145,12 @@ impl WebDav {
         Ok(base)
     }
 
-    fn build(url: &str, username: &str, password: &str, ca: Option<Certificate>) -> Result<Self> {
+    fn build(
+        url: &str,
+        username: &str,
+        password: &str,
+        ca: Option<CertificateDer<'_>>,
+    ) -> Result<Self> {
         let base = Self::collection_url(url)?;
         if username.contains(':')
             || username
@@ -141,19 +161,16 @@ impl WebDav {
         {
             return Err(Error::InvalidInput);
         }
-        let mut builder = client_builder().https_only(true);
-        if let Some(ca) = ca {
-            builder = builder
-                .tls_built_in_root_certs(false)
-                .add_root_certificate(ca);
-        }
-        let client = builder.build().map_err(|error| {
-            if error.is_builder() {
-                Error::InvalidInput
-            } else {
-                Error::Unavailable
-            }
-        })?;
+        let client = client_builder(ca)?
+            .https_only(true)
+            .build()
+            .map_err(|error| {
+                if error.is_builder() {
+                    Error::InvalidInput
+                } else {
+                    Error::Unavailable
+                }
+            })?;
         Ok(Self {
             base,
             client,
@@ -461,7 +478,7 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let dav = WebDav {
             base: Url::parse(&format!("http://{address}/remote/My%20vault/")).unwrap(),
-            client: client_builder().build().unwrap(),
+            client: client_builder(None).unwrap().build().unwrap(),
             username: Zeroizing::new("user".into()),
             password: Zeroizing::new("pass".into()),
             writes_allowed: true,

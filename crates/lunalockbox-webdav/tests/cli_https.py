@@ -14,6 +14,7 @@ import ssl
 import subprocess
 import sys
 import threading
+from unittest.mock import patch
 
 
 sys.dont_write_bytecode = True
@@ -121,11 +122,12 @@ def make_certificates(root):
     def openssl(*args):
         subprocess.run(["openssl", *args], cwd=root, check=True, stderr=subprocess.PIPE)
 
-    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key",
-            "-out", "ca.pem", "-days", "1", "-subj", "/CN=Disposable Test CA",
-            "-addext", "basicConstraints=critical,CA:TRUE",
-            "-addext", "keyUsage=critical,keyCertSign,cRLSign",
-            "-addext", "subjectKeyIdentifier=hash")
+    for name in ("ca", "other"):
+        openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", f"{name}.key",
+                "-out", f"{name}.pem", "-days", "1", "-subj", "/CN=Disposable Test CA",
+                "-addext", "basicConstraints=critical,CA:TRUE",
+                "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+                "-addext", "subjectKeyIdentifier=hash")
     openssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", "server.key",
             "-out", "server.csr", "-subj", "/CN=localhost")
     (root / "ext").write_text("subjectAltName=IP:127.0.0.1\n"
@@ -135,13 +137,13 @@ def make_certificates(root):
 
 
 def exercise(root, location, server, cipher):
-    def cli(cmd, *args, fields=(), flags=(), trust=True, endpoint=location,
+    def cli(cmd, *args, fields=(), flags=(), ca="ca.pem", endpoint=location,
             credential=CREDENTIAL, password=PASSWORD, ok=True, writes=True):
         options = list(flags)
         if writes:
             options.append("--allow-writes")
-        if trust:
-            options += ["--ca", root / "ca.pem"]
+        if ca:
+            options += ["--ca", root / ca]
         answers = vault_prompts(cmd, password)
         answers += [("WebDAV username", USER), ("WebDAV account password: ", credential)]
         # Commit the tag edit and close the connection before replying.
@@ -197,7 +199,11 @@ def exercise(root, location, server, cipher):
     for username in (PASSWORD, NEW_PASSWORD):
         command(BINARY, ["--allow-writes", "change-password", location],
                 vault_prompts("change-password") + [("WebDAV username", username)], False)
-    cli("create", trust=False, ok=False)
+    # A platform CA override must affect neither the bundled roots nor an
+    # explicit, unrelated CA with the same subject as the server's issuer.
+    with patch.dict(os.environ, SSL_CERT_FILE=str(pem)):
+        cli("create", ca=None, ok=False)
+        cli("create", ca="other.pem", ok=False)
     cli("create", endpoint=location.replace("127.0.0.1", "localhost"), ok=False)
     assert b"--allow-writes" in command(BINARY, ["create", location], [], False)
     if cipher == "chacha":

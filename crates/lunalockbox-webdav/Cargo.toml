@@ -16,10 +16,13 @@ default = ["cli"]
 cli = ["dep:lunalockbox-cli", "dep:clap"]
 
 [dependencies]
-quick-xml = "0.42"
+quick-xml = "0.43"
 hex = "0.4"
 lunalockbox.workspace = true
 lunalockbox-cli = { workspace = true, optional = true }
 clap = { workspace = true, optional = true }
-reqwest = { version = "0.12.28", default-features = false, features = ["blocking", "rustls-tls"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"] }
+# The preconfigured client must use the same rustls version as reqwest.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+webpki-roots = "1"
 zeroize.workspace = true

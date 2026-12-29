@@ -21,6 +21,7 @@ Build from source with stable Rust. Run `cargo build --locked --release`
 for the local command, which has no networking dependencies. To build the
 optional network clients, also run
 `cargo build --locked --release -p lunalockbox-smb -p lunalockbox-webdav`.
+The WebDAV build needs a C compiler for AWS-LC.
 
 ## Try a local vault
 

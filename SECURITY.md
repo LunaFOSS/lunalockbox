@@ -149,9 +149,11 @@ must never edit ciphertext in place.
 ### WebDAV
 
 Use a dedicated HTTPS collection. The adapter uses HTTP Basic over TLS for
-authenticated access. Keep credentials out of URLs. If you specify `--ca`,
-obtain the certificate independently. It replaces the built-in roots for that
-invocation. Certificate and hostname verification remain mandatory.
+authenticated access. Keep credentials out of URLs. WebDAV uses Rustls with
+AWS-LC and a bundled set of Mozilla trust roots. System trust settings do
+not extend that set. If you specify `--ca`, obtain the certificate
+independently. It replaces the bundled roots for that invocation.
+Certificate and hostname verification remain mandatory.
 
 Writes require strong ETags, immediately consistent reads and atomic
 conditional creation (`If-None-Match: *`) and replacement (`If-Match`)
